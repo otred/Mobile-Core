@@ -158,7 +158,7 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         if (proxyOn) return; proxyOn = true
         thread(isDaemon = true) {
             while (true) try {
-                val srv = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(8791)) }
+                val srv = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(8792)) }
                 while (!srv.isClosed) { val cl = srv.accept(); thread(isDaemon = true) { handleTv(cl) } }
             } catch (_: Exception) { Thread.sleep(500) }
         }
