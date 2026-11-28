@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "vi-translator-android"
-include(":app")
+include(":app", ":tv")

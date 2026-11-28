@@ -51,14 +51,14 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
     @Volatile
     private var cleanerRunning = false
 
-    override val name = "stand-in"
+    override val name = "arabic-live"
 
-    override fun games() = listOf(Game("gta6", "Grand Theft Auto VI"))
+    override fun games() = listOf(Game("ps5_all", "PS5 All Games (Arabic)"))
 
     override fun languages() = LANGUAGES
 
     override fun prepare(game: String, language: String) {
-        val target = if (language.isBlank()) "ar" else language
+        val target = if (language.isBlank() || language == "en") "ar" else language
         if (LANGUAGES.none { it.code == target }) throw CoreException("unknown language $target")
         synchronized(this) {
             this.language = target
@@ -76,7 +76,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         pool.execute {
             while (true) {
                 try {
-                    Thread.sleep(250)
+                    Thread.sleep(200)
                     val now = System.currentTimeMillis()
                     var removed = false
                     synchronized(this) {
@@ -84,7 +84,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
                         while (it.hasNext()) {
                             val line = it.next()
                             val seen = lastSeenAt[line.areaId] ?: 0L
-                            if (now - seen > 650L) {
+                            if (now - seen > 600L) {
                                 it.remove()
                                 lastText.remove(line.areaId)
                                 removed = true
@@ -109,7 +109,8 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         for (a in AREAS) {
             val (l, t, r, b) = boundsOf(a, width, height).toList()
             if (r - l < 8 || b - t < 8) continue
-            val text = textOf(recognizer.recognize(crop(rgba, width, l, t, r, b), r - l, b - t))
+            val words = recognizer.recognize(crop(rgba, width, l, t, r, b), r - l, b - t)
+            val text = textOf(words)
             synchronized(this) {
                 if (text.isEmpty()) {
                     val prev = lastText.remove(a.id)
@@ -134,7 +135,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             bump()
             listener?.linesChanged()
         }
-        return 220
+        return 180
     }
 
     override fun noPicture() {
@@ -144,6 +145,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             lines.clear()
         }
         bump()
+        listener?.linesChanged()
     }
 
     override fun configJson(): String = synchronized(this) {
@@ -152,7 +154,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         } catch (e: Exception) {
             JSONObject()
         }
-        val profile = JSONObject().put("id", "gta6").put("name", "Grand Theft Auto VI").put("game", "gta6")
+        val profile = JSONObject().put("id", "ps5_all").put("name", "PS5 All Games (Arabic)").put("game", "ps5_all")
             .put("areas", JSONArray(AREAS.map {
                 JSONObject().put("id", it.id).put("name", it.id).put("enabled", true)
                     .put("x", it.left.toDouble()).put("y", it.top.toDouble())
@@ -160,14 +162,14 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
                     .put("h", (it.bottom - it.top).toDouble())
                     .put("placement", "over").put("font_scale", 1.0)
             }))
-            .put("style", JSONObject().put("font_family", "Tajawal").put("font_size", 26.0).put("bold", true).put("text_color", "#ffffff")
-                .put("bg_color", "#000000").put("bg_opacity", 0.65).put("outline_color", "#000000").put("outline_width", 0.0).put("shadow", true)
-                .put("padding", 10.0).put("radius", 10.0).put("line_height", 1.35).put("keep_colors", false))
+            .put("style", JSONObject().put("font_family", "sans-serif").put("font_size", 24.0).put("bold", true).put("text_color", "#ffffff")
+                .put("bg_color", "#000000").put("bg_opacity", 0.72).put("outline_color", "#000000").put("outline_width", 0.0).put("shadow", true)
+                .put("padding", 10.0).put("radius", 12.0).put("line_height", 1.35).put("keep_colors", false))
             .put("pages", JSONObject().put("timing", JSONObject()))
         val defaults = JSONObject().put("engine", "local").put("enabled", true).put("vx_overlay_enabled", true).put("live_translations", true)
-            .put("theme", "dark").put("ui_lang", "ar").put("target_lang", language).put("overlay_local", false)
-            .put("capture_fps", 15).put("preview_fps", 15).put("interval_ms", 220).put("stable_ms", 250)
-            .put("clear_after_ms", 650).put("built_ins", JSONArray().put("profile")).put("profiles", JSONArray().put(profile).put("gta6"))
+            .put("theme", "dark").put("ui_lang", "ar").put("target_lang", language).put("overlay_local", true)
+            .put("capture_fps", 15).put("preview_fps", 15).put("interval_ms", 180).put("stable_ms", 200)
+            .put("clear_after_ms", 600).put("built_ins", JSONArray().put("profile")).put("profiles", JSONArray().put(profile).put("ps5_all"))
             .put("profile", JSONObject().put("areas", profile.getJSONArray("areas")).put("style", profile.getJSONObject("style")).put("profile_opts", JSONObject()))
         for (k in c.keys()) defaults.put(k, c.get(k))
         defaults.toString()
@@ -205,7 +207,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         this.listener = listener
     }
 
-    // ---- the TVs ----
+    // ---- TV Server & Pairing ----
 
     override fun startServer(): Int {
         synchronized(this) {
@@ -232,7 +234,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
 
     override fun pairTv(address: String, code: String): PairResult {
         val to = TvLink.normalize(address) ?: return PairResult.UNREACHABLE
-        if (server == null) return PairResult.NOT_SHARING
+        if (server == null) startServer()
         val pc = advertise.ifEmpty { TvLink.ownAddress(ctx)?.hostAddress?.let { "$it:$PAGE_PORT" } ?: return PairResult.UNREACHABLE }
         val bytes = ByteArray(32).also { random.nextBytes(it) }
         val token = bytes.joinToString("") { String.format(Locale.ROOT, "%02x", it) }
@@ -287,8 +289,6 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         }
     }
 
-    // ---- the TV page (http://phone:8791?v=t&key=...) ----
-
     private fun serve() {
         while (true) {
             val s = server ?: return
@@ -336,7 +336,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             }
             "/tv.json" -> {
                 val seen = param(query, "h").toLongOrNull()
-                val until = SystemClock.elapsedRealtime() + 1000
+                val until = SystemClock.elapsedRealtime() + 800
                 synchronized(changed) {
                     while (seen == version && SystemClock.elapsedRealtime() < until) {
                         changed.wait((until - SystemClock.elapsedRealtime()).coerceAtLeast(1))
@@ -377,9 +377,10 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         private val BUILD = SecureRandom().nextLong().toString(16)
 
         val AREAS = listOf(
-            Area("top", 0.03f, 0.03f, 0.97f, 0.28f),
-            Area("center", 0.03f, 0.30f, 0.97f, 0.68f),
-            Area("bottom", 0.03f, 0.70f, 0.97f, 0.97f)
+            Area("top", 0.02f, 0.02f, 0.98f, 0.25f),
+            Area("upper", 0.02f, 0.25f, 0.98f, 0.48f),
+            Area("lower", 0.02f, 0.48f, 0.98f, 0.72f),
+            Area("bottom", 0.02f, 0.72f, 0.98f, 0.98f)
         )
 
         val LANGUAGES = listOf(
@@ -391,15 +392,6 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             Language("it", "Italiano", false),
             Language("tr", "Türkçe", false),
             Language("ru", "Русский", false),
-            Language("pl", "Polski", false),
-            Language("uk", "Українська", false),
-            Language("nl", "Nederlands", false),
-            Language("id", "Bahasa Indonesia", false),
-            Language("vi", "Tiếng Việt", false),
-            Language("th", "ไทย", false),
-            Language("hi", "हिन्दी", false),
-            Language("fa", "فارسی", true),
-            Language("ur", "اردو", true),
             Language("ja", "日本語", false),
             Language("ko", "한국어", false),
             Language("zh-Hans", "简体中文", false)
@@ -488,20 +480,20 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
 <title>VI Translator</title>
 <style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:sans-serif}
-.band{position:fixed;display:flex;align-items:center;justify-content:center}
-.box{background:rgba(0,0,0,.72);color:#fff;border-radius:3rem;padding:15rem 5em;text-align:center;font-size:calc(100vh/1080*40);line-height:1.35;text-shadow:0 0 .1em #000}
+.band{position:fixed;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.box{background:rgba(0,0,0,.76);color:#fff;border-radius:14px;padding:12px 24px;text-align:center;font-size:calc(100vh/1080*38);font-weight:bold;line-height:1.4;white-space:pre-line;text-shadow:0 2px 6px #000}
 </style></head><body><div id="a"></div>
 <script>
 const key=new URLSearchParams(location.search).get("t")||"";let v="",build=null;const el=document.getElementById("a");
 function alive(){if(window.VITV)window.VITV.alive();try{if(window.parent!==window)window.parent.postMessage({vitv:"alive"},"*")}catch(e){}}
-function draw(s){el.innerHTML="";if(!s||!s.overlays===false)return;for(const a of s.areas){const t=s.shown[a.id];if(!t)continue;
+function draw(s){el.innerHTML="";if(!s||s.overlays===false)return;for(const a of s.areas){const t=s.shown[a.id];if(!t)continue;
 const b=document.createElement("div");b.className="band";Object.assign(b.style,{left:a.x*100+"vw",top:a.y*100+"vh",width:a.w*100+"vw",height:a.h*100+"vh"});
 const x=document.createElement("div");x.className="box";x.dir=s.rtl?"rtl":"ltr";x.textContent=t;b.appendChild(x);el.appendChild(b)}}
-async function poll(){let w=0;try{const r=await timed(fetch("/tv.json?t="+encodeURIComponent(key)+"&h="+encodeURIComponent(v),{cache:"no-store"}),6000);
+async function poll(){let w=0;try{const r=await timed(fetch("/tv.json?t="+encodeURIComponent(key)+"&h="+encodeURIComponent(v),{cache:"no-store"}),5000);
 alive();
-if(r.status===200){const s=await timed(r.json(),3000);v=r.headers.get("X-State")||"";const rebuild=build!==null&&build!==s.build;build=s.build;draw(s);if(rebuild)location.reload()}
-else if(r.status===204){draw(null);v="";w=2000}else{draw(null);v="";w=1000}setTimeout(poll,w)}
-catch(e){draw(null);v="";setTimeout(poll,1000)}}
+if(r.status===200){const s=await timed(r.json(),2500);v=r.headers.get("X-State")||"";const rebuild=build!==null&&build!==s.build;build=s.build;draw(s);if(rebuild)location.reload()}
+else if(r.status===204){w=150}else{draw(null);v="";w=800}setTimeout(poll,w)}
+catch(e){draw(null);v="";setTimeout(poll,800)}}
 function timed(p,ms){return Promise.race([p,new Promise((_,n)=>setTimeout(()=>n(new Error("no answer")),ms))])}
 poll();
 </script></body></html>
