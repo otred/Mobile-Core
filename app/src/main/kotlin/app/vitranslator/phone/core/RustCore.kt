@@ -164,7 +164,7 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         }
     }
 
-    private fun handleTv(cl: Socket) = cl.use { sk ->
+    private fun handleTv(cl: Socket): Unit = cl.use { sk ->
         try {
             sk.soTimeout = 5000
             val inp = BufferedInputStream(sk.getInputStream())
