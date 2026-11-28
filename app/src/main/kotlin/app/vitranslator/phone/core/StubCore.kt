@@ -76,7 +76,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         pool.execute {
             while (true) {
                 try {
-                    Thread.sleep(200)
+                    Thread.sleep(180)
                     val now = System.currentTimeMillis()
                     var removed = false
                     synchronized(this) {
@@ -84,7 +84,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
                         while (it.hasNext()) {
                             val line = it.next()
                             val seen = lastSeenAt[line.areaId] ?: 0L
-                            if (now - seen > 600L) {
+                            if (now - seen > 550L) {
                                 it.remove()
                                 lastText.remove(line.areaId)
                                 removed = true
@@ -135,7 +135,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             bump()
             listener?.linesChanged()
         }
-        return 180
+        return 160
     }
 
     override fun noPicture() {
@@ -168,8 +168,8 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             .put("pages", JSONObject().put("timing", JSONObject()))
         val defaults = JSONObject().put("engine", "local").put("enabled", true).put("vx_overlay_enabled", true).put("live_translations", true)
             .put("theme", "dark").put("ui_lang", "ar").put("target_lang", language).put("overlay_local", true)
-            .put("capture_fps", 15).put("preview_fps", 15).put("interval_ms", 180).put("stable_ms", 200)
-            .put("clear_after_ms", 600).put("built_ins", JSONArray().put("profile")).put("profiles", JSONArray().put(profile).put("ps5_all"))
+            .put("capture_fps", 15).put("preview_fps", 15).put("interval_ms", 160).put("stable_ms", 180)
+            .put("clear_after_ms", 550).put("built_ins", JSONArray().put("profile")).put("profiles", JSONArray().put(profile).put("ps5_all"))
             .put("profile", JSONObject().put("areas", profile.getJSONArray("areas")).put("style", profile.getJSONObject("style")).put("profile_opts", JSONObject()))
         for (k in c.keys()) defaults.put(k, c.get(k))
         defaults.toString()
@@ -243,6 +243,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             val all = stored().filter { it.getString("id") != tv.id && it.optString("id").isNotEmpty() }.toMutableList()
             all.add(JSONObject().put("id", tv.id).put("name", tv.name).put("address", tv.address).put("token", token))
             store(all)
+            bump()
         }
         return result
     }
@@ -336,7 +337,7 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
             }
             "/tv.json" -> {
                 val seen = param(query, "h").toLongOrNull()
-                val until = SystemClock.elapsedRealtime() + 800
+                val until = SystemClock.elapsedRealtime() + 700
                 synchronized(changed) {
                     while (seen == version && SystemClock.elapsedRealtime() < until) {
                         changed.wait((until - SystemClock.elapsedRealtime()).coerceAtLeast(1))
@@ -492,7 +493,7 @@ const x=document.createElement("div");x.className="box";x.dir=s.rtl?"rtl":"ltr";
 async function poll(){let w=0;try{const r=await timed(fetch("/tv.json?t="+encodeURIComponent(key)+"&h="+encodeURIComponent(v),{cache:"no-store"}),5000);
 alive();
 if(r.status===200){const s=await timed(r.json(),2500);v=r.headers.get("X-State")||"";const rebuild=build!==null&&build!==s.build;build=s.build;draw(s);if(rebuild)location.reload()}
-else if(r.status===204){w=150}else{draw(null);v="";w=800}setTimeout(poll,w)}
+else if(r.status===204){w=120}else{draw(null);v="";w=800}setTimeout(poll,w)}
 catch(e){draw(null);v="";setTimeout(poll,800)}}
 function timed(p,ms){return Promise.race([p,new Promise((_,n)=>setTimeout(()=>n(new Error("no answer")),ms))])}
 poll();

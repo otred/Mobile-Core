@@ -24,7 +24,6 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URLDecoder
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -32,13 +31,16 @@ import java.util.concurrent.Executors
 class TvMainActivity : Activity() {
     private val pool = Executors.newCachedThreadPool()
     private var serverSocket: ServerSocket? = null
-    private lateinit var pairCode: String
+
+    @Volatile
+    private var pairCode: String = ""
     private lateinit var tvId: String
 
     private lateinit var statusText: TextView
     private lateinit var codeText: TextView
     private lateinit var ipText: TextView
     private lateinit var permBtn: Button
+    private lateinit var unpairBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,19 +48,24 @@ class TvMainActivity : Activity() {
         tvId = prefs.getString("tv_id", null) ?: SecureRandom().nextLong().toString(16).also {
             prefs.edit().putString("tv_id", it).apply()
         }
-        pairCode = String.format(Locale.ROOT, "%06d", SecureRandom().nextInt(1_000_000))
-
+        generateNewCode()
         buildUi()
         startPairServer()
         checkOverlayAndStartService()
     }
+
+    private fun generateNewCode() {
+        pairCode = String.format(Locale.ROOT, "%06d", SecureRandom().nextInt(1_000_000))
+    }
+
+    private fun formattedCode(): String = "${pairCode.substring(0, 3)} ${pairCode.substring(3, 6)}"
 
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#0D0F14"))
-            setPadding(64, 48, 64, 48)
+            setPadding(64, 40, 64, 40)
         }
 
         val title = TextView(this).apply {
@@ -70,17 +77,17 @@ class TvMainActivity : Activity() {
         }
 
         val subtitle = TextView(this).apply {
-            text = "افتح تطبيق VI Translator على هاتفك ← العرض على التلفاز ← أدخل الرمز أدناه"
+            text = "افتح التطبيق على جوالك ← العرض على ← ربط تلفاز ← أدخل الرمز أدناه"
             setTextColor(Color.parseColor("#A0A8B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 32)
+            setPadding(0, 14, 0, 28)
         }
 
         val codeBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(72, 36, 72, 36)
+            setPadding(72, 32, 72, 32)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#171B24"))
                 cornerRadius = 28f
@@ -88,11 +95,10 @@ class TvMainActivity : Activity() {
             }
         }
 
-        val formattedCode = "${pairCode.substring(0, 3)} ${pairCode.substring(3, 6)}"
         codeText = TextView(this).apply {
-            text = formattedCode
+            text = formattedCode()
             setTextColor(Color.parseColor("#FF6B4A"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 58f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.12f
             gravity = Gravity.CENTER
@@ -103,34 +109,49 @@ class TvMainActivity : Activity() {
             setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 0)
+            setPadding(0, 10, 0, 0)
         }
 
         codeBox.addView(codeText)
         codeBox.addView(ipText)
 
         statusText = TextView(this).apply {
-            val pairedPc = getSharedPreferences("tv_pair", Context.MODE_PRIVATE).getString("pc", "") ?: ""
-            text = if (pairedPc.isNotEmpty()) "✅ مرتبط بالهاتف ($pairedPc) — جاهز للترجمة فوق اللعبة" else "⏳ جارٍ انتظار الربط من الهاتف..."
-            setTextColor(if (pairedPc.isNotEmpty()) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(0, 32, 0, 24)
+            setPadding(0, 26, 0, 20)
         }
 
         permBtn = Button(this).apply {
-            text = "تفعيل الظهور فوق التطبيقات والألعاب (HDMI)"
+            text = "1. تفعيل الظهور فوق التطبيقات والألعاب (HDMI)"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            isFocusable = true
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#FF5A36"))
                 cornerRadius = 18f
             }
-            setPadding(36, 18, 36, 18)
+            setPadding(40, 18, 40, 18)
             setOnClickListener {
                 val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
                 startActivity(intent)
+            }
+        }
+
+        unpairBtn = Button(this).apply {
+            text = "إلغاء ربط الهاتف الحالي"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            isFocusable = true
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2A303C"))
+                cornerRadius = 16f
+            }
+            setPadding(32, 14, 32, 14)
+            setOnClickListener {
+                getSharedPreferences("tv_pair", Context.MODE_PRIVATE).edit()
+                    .remove("pc").remove("token").remove("pc_name").apply()
+                refreshStatus()
             }
         }
 
@@ -139,20 +160,45 @@ class TvMainActivity : Activity() {
         root.addView(codeBox)
         root.addView(statusText)
         root.addView(permBtn)
+        root.addView(unpairBtn)
         setContentView(root)
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        val prefs = getSharedPreferences("tv_pair", Context.MODE_PRIVATE)
+        val pairedPc = prefs.getString("pc", "") ?: ""
+        val pairedName = prefs.getString("pc_name", "") ?: ""
+        if (pairedPc.isNotEmpty()) {
+            val label = if (pairedName.isNotEmpty()) "$pairedName ($pairedPc)" else pairedPc
+            statusText.text = "✅ مرتبط بنجاح مع $label — حوّل الشاشة لمدخل PS5 وابدأ اللعب"
+            statusText.setTextColor(Color.parseColor("#4ADE80"))
+            unpairBtn.visibility = View.VISIBLE
+        } else {
+            statusText.text = "⏳ في انتظار الربط من الهاتف (البحث التلقائي مفعل)..."
+            statusText.setTextColor(Color.parseColor("#FBBF24"))
+            unpairBtn.visibility = View.GONE
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        refreshStatus()
         checkOverlayAndStartService()
     }
 
     private fun checkOverlayAndStartService() {
         if (Settings.canDrawOverlays(this)) {
             permBtn.visibility = View.GONE
-            startService(Intent(this, TvOverlayService::class.java))
+            val svc = Intent(this, TvOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc)
+            } else {
+                startService(svc)
+            }
         } else {
             permBtn.visibility = View.VISIBLE
+            permBtn.requestFocus()
         }
     }
 
@@ -201,64 +247,52 @@ class TvMainActivity : Activity() {
                 val bodyStr = String(bodyBytes, Charsets.UTF_8)
                 val out = s.getOutputStream()
                 val path = reqLine.split(" ").getOrNull(1)?.substringBefore('?') ?: "/"
-                val query = reqLine.split(" ").getOrNull(1)?.substringAfter('?', "") ?: ""
 
                 val tvName = Build.MODEL.ifBlank { "Android TV" }
-                val infoJson = JSONObject().put("id", tvId).put("name", tvName).toString()
+                val infoJson = JSONObject()
+                    .put("app", "vi-translator-tv")
+                    .put("id", tvId)
+                    .put("name", tvName)
+                    .toString()
 
-                if (path.contains("pair")) {
-                    val params = parseParams(query, bodyStr)
-                    val code = (params["code"] ?: "").replace(" ", "").trim()
-                    val pc = params["pc"] ?: params["host"] ?: ""
-                    val token = params["token"] ?: ""
+                if (path == "/vit-tv/pair") {
+                    val j = try {
+                        JSONObject(bodyStr)
+                    } catch (_: Exception) {
+                        sendHttp(out, 400, """{"error":"bad_json"}""")
+                        return
+                    }
+                    val code = j.optString("code", "").replace(" ", "").trim()
+                    val pc = j.optString("pc", "").trim()
+                    val token = j.optString("token", "").trim()
+                    val pcName = j.optString("pc_name", "").trim()
 
-                    if (code != pairCode && code.isNotEmpty()) {
-                        sendHttp(out, 403, """{"error":"bad_code"}""")
+                    if (code != pairCode) {
+                        sendHttp(out, 403, """{"error":"wrong_code"}""")
                         return
                     }
                     if (pc.isNotEmpty() && token.isNotEmpty()) {
                         getSharedPreferences("tv_pair", Context.MODE_PRIVATE).edit()
                             .putString("pc", pc)
                             .putString("token", token)
+                            .putString("pc_name", pcName)
                             .apply()
+                        generateNewCode()
                         runOnUiThread {
-                            statusText.text = "✅ تم الربط بنجاح ($pc) — الترجمة العربية تعمل الآن!"
-                            statusText.setTextColor(Color.parseColor("#4ADE80"))
+                            codeText.text = formattedCode()
+                            refreshStatus()
                             checkOverlayAndStartService()
                         }
                     }
                     sendHttp(out, 200, infoJson)
-                } else {
+                } else if (path == "/vit-tv") {
                     sendHttp(out, 200, infoJson)
+                } else {
+                    sendHttp(out, 404, """{"error":"not_found"}""")
                 }
             }
         } catch (_: Exception) {
         }
-    }
-
-    private fun parseParams(query: String, body: String): Map<String, String> {
-        val map = HashMap<String, String>()
-        if (body.trim().startsWith("{")) {
-            try {
-                val j = JSONObject(body)
-                for (k in j.keys()) map[k] = j.optString(k, "")
-            } catch (_: Exception) {
-            }
-        }
-        for (src in listOf(query, body)) {
-            if (src.isBlank() || src.trim().startsWith("{")) continue
-            for (part in src.split('&')) {
-                val k = part.substringBefore('=')
-                if (k.isNotEmpty()) {
-                    map[k] = try {
-                        URLDecoder.decode(part.substringAfter('=', ""), "UTF-8")
-                    } catch (_: Exception) {
-                        ""
-                    }
-                }
-            }
-        }
-        return map
     }
 
     private fun readLine(input: BufferedInputStream): String? {
@@ -273,7 +307,12 @@ class TvMainActivity : Activity() {
 
     private fun sendHttp(out: OutputStream, status: Int, json: String) {
         val bytes = json.toByteArray(Charsets.UTF_8)
-        val header = "HTTP/1.1 $status OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+        val reason = when (status) {
+            200 -> "OK"
+            403 -> "Forbidden"
+            else -> "Not Found"
+        }
+        val header = "HTTP/1.1 $status $reason\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.ISO_8859_1))
         out.write(bytes)
         out.flush()

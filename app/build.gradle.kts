@@ -60,7 +60,7 @@ android {
     productFlavors {
         create("github") {
             dimension = "store"
-            buildConfigField("boolean", "SELF_UPDATE", "true")
+            buildConfigField("boolean", "SELF_UPDATE", "false")
         }
         create("play") {
             dimension = "store"

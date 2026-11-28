@@ -15,7 +15,11 @@ jobs:
           distribution: 'temurin'
       - run: chmod +x gradlew || true
       - run: ./gradlew assembleDebug --no-daemon
+      - run: |
+          mkdir -p release-apks
+          cp app/build/outputs/apk/github/debug/*.apk release-apks/Phone-VI-Translator.apk
+          cp tv/build/outputs/apk/debug/*.apk release-apks/TV-VI-Translator.apk
       - uses: actions/upload-artifact@v4
         with:
           name: PS5-ZeroLatency-APK
-          path: "**/build/outputs/apk/**/*.apk"
+          path: release-apks/*.apk

@@ -1,8 +1,12 @@
 package app.vitranslator.tv
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -38,10 +42,38 @@ class TvOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        startForegroundNotif()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         setupOverlay()
         running = true
         pool.execute(::pollLoop)
+    }
+
+    private fun startForegroundNotif() {
+        val chId = "vitv_overlay"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(chId, "VI Translator TV Overlay", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, chId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notif = builder
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("VI Translator TV (عربي)")
+            .setContentText("الترجمة العربية الفورية نشطة فوق الشاشة")
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(101, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(101, notif)
+        }
     }
 
     private fun setupOverlay() {
@@ -74,8 +106,8 @@ class TvOverlayService : Service() {
                 setPadding(36, 18, 36, 18)
                 setShadowLayer(6f, 0f, 2f, Color.BLACK)
                 background = GradientDrawable().apply {
-                    setColor(Color.argb(195, 10, 12, 18))
-                    cornerRadius = 24f
+                    setColor(Color.argb(205, 10, 12, 18))
+                    cornerRadius = 22f
                 }
                 visibility = View.GONE
             }
@@ -86,9 +118,9 @@ class TvOverlayService : Service() {
                 gravity = grav or Gravity.CENTER_HORIZONTAL
                 val margin = when (id) {
                     "top" -> 28
-                    "upper" -> 240
-                    "lower" -> 240
-                    else -> 42
+                    "upper" -> 220
+                    "lower" -> 220
+                    else -> 40
                 }
                 if (id == "top" || id == "upper") topMargin = margin else bottomMargin = margin
                 leftMargin = 48
@@ -120,14 +152,14 @@ class TvOverlayService : Service() {
             val token = prefs.getString("token", "") ?: ""
             if (pc.isEmpty() || token.isEmpty()) {
                 clearTexts()
-                Thread.sleep(800)
+                Thread.sleep(600)
                 continue
             }
             try {
                 val u = URL("http://$pc/tv.json?t=${URLEncoder.encode(token, "UTF-8")}&h=${URLEncoder.encode(ver, "UTF-8")}")
                 val conn = (u.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000
-                    readTimeout = 4000
+                    connectTimeout = 2500
+                    readTimeout = 3500
                 }
                 val code = conn.responseCode
                 if (code == 200) {
@@ -137,16 +169,21 @@ class TvOverlayService : Service() {
                     val shown = json.optJSONObject("shown") ?: JSONObject()
                     updateTexts(shown)
                 } else if (code == 204) {
-                    Thread.sleep(120)
-                } else {
+                    Thread.sleep(100)
+                } else if (code == 403) {
+                    prefs.edit().remove("pc").remove("token").apply()
                     clearTexts()
                     ver = ""
                     Thread.sleep(800)
+                } else {
+                    clearTexts()
+                    ver = ""
+                    Thread.sleep(700)
                 }
             } catch (_: Exception) {
                 clearTexts()
                 ver = ""
-                Thread.sleep(800)
+                Thread.sleep(700)
             }
         }
     }
