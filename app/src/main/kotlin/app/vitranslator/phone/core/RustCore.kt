@@ -10,6 +10,11 @@ import app.vitranslator.core.PairException
 import app.vitranslator.core.TextRecognizer
 import app.vitranslator.core.TranslatedLine
 import app.vitranslator.core.coreVersion
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import org.json.JSONObject
 import app.vitranslator.core.CoreException as FfiCoreException
 import app.vitranslator.core.languages as coreLanguages
@@ -84,6 +89,44 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         }
     }
 
+    
+    private val arCache = ConcurrentHashMap<String, String>()
+    private val arPending = ConcurrentHashMap.newKeySet<String>()
+    private val arPool = Executors.newFixedThreadPool(2)
+
+    private fun toCleanArabic(enRaw: String, currentText: String): String {
+        val cleaned = currentText.replace(Regex("\\s*\\[ar\\]$"), "").trim()
+        val src = enRaw.trim()
+        if (src.isEmpty()) return cleaned
+        if (cleaned.any { it in '\u0600'..'\u06FF' }) return cleaned
+        arCache[src]?.let { return it }
+        if (arPending.add(src)) {
+            arPool.execute {
+                try {
+                    val q = URLEncoder.encode(src, "UTF-8")
+                    val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=$q")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 2500
+                        readTimeout = 2500
+                        setRequestProperty("User-Agent", "Mozilla/5.0")
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val arr = org.json.JSONArray(body).getJSONArray(0)
+                    val sb = StringBuilder()
+                    for (i in 0 until arr.length()) {
+                        sb.append(arr.getJSONArray(i).getString(0))
+                    }
+                    val res = sb.toString().trim()
+                    if (res.isNotEmpty()) arCache[src] = res
+                } catch (_: Exception) {
+                } finally {
+                    arPending.remove(src)
+                }
+            }
+        }
+        return cleaned
+    }
+
     override val name: String = "vi-translator-core ${coreVersion()}"
 
     override fun games(): List<Game> = engine.games().map { Game(it.id, it.name) }
@@ -91,6 +134,7 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
     override fun languages(): List<Language> = coreLanguages().map { Language(it.code, it.native.ifEmpty { it.name }, it.rtl, it.name) }
 
     override fun prepare(game: String, language: String) {
+        applyFullScreenAndArabic()
         try {
             engine.prepare(game, language)
         } catch (e: FfiCoreException) {
