@@ -16,6 +16,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.security.SecureRandom
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -297,18 +301,19 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
         val shown = JSONObject()
         val rtl: Boolean
         synchronized(this) {
-            rtl = LANGUAGES.firstOrNull { it.code == language }?.rtl ?: false
+            val effLang = if (language.isBlank() || language == "en") "ar" else language
+            rtl = (effLang == "ar" || (LANGUAGES.firstOrNull { it.code == effLang }?.rtl ?: false))
             for (a in AREAS) {
                 val l = lines.lastOrNull { it.areaId == a.id } ?: continue
                 if (lastText[a.id].isNullOrEmpty()) continue
-                shown.put(a.id, l.translated.ifEmpty { l.original })
+                shown.put(a.id, l.translated)
             }
         }
         val areas = JSONArray()
         for (a in AREAS) {
             areas.put(JSONObject().put("id", a.id).put("x", a.left).put("y", a.top).put("w", a.right - a.left).put("h", a.bottom - a.top))
         }
-        return JSONObject().put("build", BUILD).put("overlays", true).put("lang", language).put("rtl", rtl)
+        return JSONObject().put("build", BUILD).put("overlays", true).put("lang", if (language.isBlank() || language == "en") "ar" else language).put("rtl", rtl)
             .put("areas", areas).put("shown", shown)
     }
 
@@ -395,76 +400,63 @@ class StubCore(context: Context, private val recognizer: Recognizer) : Core {
                 .joinToString(" ") { l -> l.sortedBy { it.left }.joinToString(" ") { it.text } }
                 .replace(Regex("\\s+"), " ").trim()
 
-        fun translate(text: String, language: String): String {
-            val key = text.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?')
-            PHRASES[language]?.get(key)?.let { return it }
-            return "[$language] $text"
-        }
+        
+    private val arCache = ConcurrentHashMap<String, String>()
+    private val arPending = ConcurrentHashMap.newKeySet<String>()
+    private val seenAt = ConcurrentHashMap<String, Long>()
+    @Volatile private var cleanerStarted = false
 
-        private fun param(query: String, name: String): String {
-            for (p in query.split('&')) {
-                val k = p.substringBefore('=')
-                if (k == name) return try {
-                    URLDecoder.decode(p.substringAfter('=', ""), "UTF-8")
-                } catch (e: IllegalArgumentException) {
-                    ""
-                }
-            }
-            return ""
-        }
-
-        private fun line(input: InputStream): String? {
-            val b = ByteArrayOutputStream()
-            var c: Int
+    private fun startCleaner() {
+        if (cleanerStarted) return
+        cleanerStarted = true
+        pool.execute {
             while (true) {
-                c = input.read()
-                if (c < 0 || c == '\n'.code) break
-                if (c != '\r'.code) b.write(c)
-                if (b.size() > 8192) throw IOException("line too long")
+                try {
+                    Thread.sleep(300)
+                    val now = System.currentTimeMillis()
+                    var removed = false
+                    synchronized(this) {
+                        val it = lines.iterator()
+                        while (it.hasNext()) {
+                            val l = it.next()
+                            val t = seenAt[l.original] ?: 0L
+                            if (now - t > 650L) { it.remove(); removed = true }
+                        }
+                    }
+                    if (removed) bump()
+                } catch (_: Exception) {}
             }
-            if (c < 0 && b.size() == 0) return null
-            return b.toString("ISO-8859-1")
         }
+    }
 
-        private fun respond(out: OutputStream, status: Int, type: String, body: String, extra: String = "") {
-            val bytes = body.toByteArray(Charsets.UTF_8)
-            val reason = when (status) {
-                200 -> "OK"
-                204 -> "No Content"
-                403 -> "Forbidden"
-                405 -> "Method Not Allowed"
-                else -> "Not Found"
+    fun translate(text: String, language: String): String {
+        startCleaner()
+        val clean = text.trim()
+        if (clean.isEmpty()) return ""
+        seenAt[clean] = System.currentTimeMillis()
+        if (clean.any { it in '\u0600'..'\u06FF' }) return clean
+        val tgt = if (language.isBlank() || language == "en") "ar" else language
+        val cacheKey = "$tgt:$clean"
+        arCache[cacheKey]?.let { return it }
+        if (arPending.add(cacheKey)) {
+            pool.execute {
+                try {
+                    val u = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$tgt&dt=t&q=" + URLEncoder.encode(clean, "UTF-8"))
+                    val c = (u.openConnection() as HttpURLConnection).apply { connectTimeout = 2500; readTimeout = 2500; setRequestProperty("User-Agent", "Mozilla/5.0") }
+                    val arr = JSONArray(c.inputStream.bufferedReader().readText()).getJSONArray(0)
+                    val sb = StringBuilder()
+                    for (i in 0 until arr.length()) sb.append(arr.getJSONArray(i).getString(0))
+                    val res = sb.toString().trim()
+                    if (res.isNotEmpty()) {
+                        arCache[cacheKey] = res
+                        synchronized(this) {
+                            for (i in lines.indices) if (lines[i].original == clean) lines[i] = lines[i].copy(translated = res)
+                        }
+                        bump()
+                    }
+                } catch (_: Exception) {} finally { arPending.remove(cacheKey) }
             }
-            val head = "HTTP/1.1 $status $reason\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\n$extra" +
-                "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
-            out.write(head.toByteArray(Charsets.ISO_8859_1))
-            out.write(bytes)
-            out.flush()
         }
-
-        /** The TV page: transparent, the translation of each area drawn over the game where it was read. */
-        private val PAGE = """
-<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VI Translator</title>
-<style>
-html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:sans-serif}
-.band{position:fixed;display:flex;align-items:center;justify-content:center}
-.box{background:rgba(0,0,0,.72);color:#fff;border-radius:.3em;padding:.15em .5em;text-align:center;
- font-size:calc(100vh/1080*40);line-height:1.35;text-shadow:0 0 .1em #000}
-</style></head><body><div id="a"></div>
-<script>
-const key=new URLSearchParams(location.search).get("t")||"";let v="",build=null;const el=document.getElementById("a");
-function alive(){if(window.VITTV)window.VITTV.alive();try{if(window.parent!==window)window.parent.postMessage({vit:"alive"},"*")}catch(e){}}
-function draw(s){el.innerHTML="";if(!s||s.overlays===false)return;for(const a of s.areas){const t=s.shown[a.id];if(!t)continue;
- const b=document.createElement("div");b.className="band";Object.assign(b.style,{left:a.x*100+"vw",top:a.y*100+"vh",width:a.w*100+"vw",height:a.h*100+"vh"});
- const x=document.createElement("div");x.className="box";x.dir=s.rtl?"rtl":"ltr";x.textContent=t;b.appendChild(x);el.appendChild(b)}}
-const timed=(p,ms)=>Promise.race([p,new Promise((_,n)=>setTimeout(()=>n(new Error("no answer")),ms))]);
-async function poll(){let w=0;try{const r=await timed(fetch("tv.json?t="+encodeURIComponent(key)+"&h="+encodeURIComponent(v),{cache:"no-store"}),6000);alive();
- if(r.status===200){const s=await timed(r.json(),6000);v=r.headers.get("X-State")||"";const re=build!==null&&s.build!==build;build=s.build;draw(s);if(re)location.reload()}
- else if(r.status!==204){draw(null);v="";w=2000}}catch(e){draw(null);v="";w=1000}setTimeout(poll,w)}
-poll();
-</script></body></html>
-""".trimIndent()
+        return ""
     }
 }
