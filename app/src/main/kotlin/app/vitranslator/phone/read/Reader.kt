@@ -123,11 +123,11 @@ class Reader(private val core: Core) {
     companion object {
         private const val TAG = "Reader"
 
-        /** The frame at most 960 pixels wide, for the preview. */
+        /** The frame at most 360 pixels wide, for the preview. */
         fun small(rgba: ByteArray, w: Int, h: Int): Bitmap? = try {
             val full = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             full.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
-            if (w <= 960) full else Bitmap.createScaledBitmap(full, 960, 960 * h / w, true).also { full.recycle() }
+            if (w <= 360) full else Bitmap.createScaledBitmap(full, 360, 360 * h / w, true).also { full.recycle() }
         } catch (e: RuntimeException) {
             null
         }

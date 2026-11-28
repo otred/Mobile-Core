@@ -35,7 +35,7 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
                 }
 
             // (0: the core's default, 2600 px)
-            override fun maxDimension(): UInt = 0u
+            override fun maxDimension(): UInt = 720u
         },
         object : EngineListener {
             override fun onTranslation(line: TranslatedLine) {
@@ -52,6 +52,38 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         },
     )
 
+    
+    init {
+        applyFullScreenAndArabic()
+    }
+
+    private fun applyFullScreenAndArabic() {
+        try {
+            val cfg = JSONObject(engine.configJson())
+            cfg.put("target_lang", "ar")
+            val fullArea = JSONObject()
+                .put("id", "fullscreen")
+                .put("name", "Full Screen")
+                .put("x", 0.0)
+                .put("y", 0.0)
+                .put("w", 1.0)
+                .put("h", 1.0)
+                .put("enabled", true)
+            val areas = org.json.JSONArray().put(fullArea)
+            cfg.put("areas", areas)
+            if (cfg.has("profiles")) {
+                val profiles = cfg.getJSONObject("profiles")
+                val keys = profiles.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    profiles.optJSONObject(k)?.put("areas", areas)
+                }
+            }
+            engine.updateConfig(cfg.toString())
+        } catch (_: Exception) {
+        }
+    }
+
     override val name: String = "vi-translator-core ${coreVersion()}"
 
     override fun games(): List<Game> = engine.games().map { Game(it.id, it.name) }
@@ -66,15 +98,14 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         }
     }
 
-    override fun processFrame(rgba: ByteArray, width: Int, height: Int): Long =
-        engine.processFrame(rgba, width.toUInt(), height.toUInt()).toLong()
+    override fun processFrame(rgba: ByteArray, width: Int, height: Int): Long = maxOf(engine.processFrame(rgba, width.toUInt(), height.toUInt()).toLong(), 220L)
 
     override fun noPicture() {
         engine.noPicture()
     }
 
     override fun lines(max: Int): List<Line> =
-        engine.recentLines(max.toUInt()).map { Line(it.id.toLong(), it.area, it.en, it.text, it.atMs.toLong()) }
+        engine.recentLines(max.toUInt()).map { Line(it.id.toLong(), it.area, it.en, it.text.replace(Regex("\\s*\\[ar\\]$"), ""), it.atMs.toLong()) }
 
     override fun setListener(listener: CoreListener?) {
         this.listener = listener

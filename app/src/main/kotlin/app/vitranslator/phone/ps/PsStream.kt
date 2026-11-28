@@ -46,7 +46,7 @@ class PsStream(
     var frames = 0L
         private set
 
-    fun start(resolution: VideoResolutionPreset = VideoResolutionPreset.RES_1080P) {
+    fun start(resolution: VideoResolutionPreset = VideoResolutionPreset.RES_540P) {
         val profile = ConnectVideoProfile.preset(resolution, VideoFPSPreset.FPS_30, Codec.CODEC_H264)
         // (through the GPU: the decoder's own buffers can't be read by the CPU on every phone, see GlFrames)
         val glFrames = GlFrames(profile.width, profile.height) { frame ->
