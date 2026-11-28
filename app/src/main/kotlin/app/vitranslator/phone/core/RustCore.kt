@@ -15,6 +15,10 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.io.*
+import java.net.*
+import java.util.concurrent.*
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import app.vitranslator.core.CoreException as FfiCoreException
 import app.vitranslator.core.languages as coreLanguages
@@ -125,6 +129,68 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
             }
         }
         return cleaned
+    }
+
+    
+    @Volatile private var proxyOn = false
+    @Volatile private var emptyCnt = 0
+    private val arMap = ConcurrentHashMap<String, String>()
+    private val arWait = ConcurrentHashMap.newKeySet<String>()
+    private val arExec = Executors.newFixedThreadPool(3)
+
+    private fun liveAr(raw: String): String {
+        val t = raw.replace(Regex("\\s*\\[ar\\]$"), "").trim()
+        if (t.isEmpty() || t.any { it in '\u0600'..'\u06FF' }) return t
+        arMap[t]?.let { return it }
+        if (arWait.add(t)) arExec.execute {
+            try {
+                val u = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=" + URLEncoder.encode(t, "UTF-8"))
+                val c = (u.openConnection() as HttpURLConnection).apply { connectTimeout = 2500; readTimeout = 2500; setRequestProperty("User-Agent", "Mozilla/5.0") }
+                val a = org.json.JSONArray(c.inputStream.bufferedReader().readText()).getJSONArray(0)
+                val b = StringBuilder()
+                for (i in 0 until a.length()) b.append(a.getJSONArray(i).getString(0))
+                if (b.isNotEmpty()) arMap[t] = b.toString().trim()
+            } catch (_: Exception) {} finally { arWait.remove(t) }
+        }
+        return t
+    }
+    private fun startTvProxy() {
+        if (proxyOn) return; proxyOn = true
+        thread(isDaemon = true) {
+            while (true) try {
+                val srv = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(8791)) }
+                while (!srv.isClosed) { val cl = srv.accept(); thread(isDaemon = true) { handleTv(cl) } }
+            } catch (_: Exception) { Thread.sleep(500) }
+        }
+    }
+
+    private fun handleTv(cl: Socket) = cl.use { sk ->
+        try {
+            sk.soTimeout = 5000
+            val inp = BufferedInputStream(sk.getInputStream())
+            val hb = ByteArrayOutputStream(); var m = 0
+            while (true) {
+                val b = inp.read(); if (b == -1) return; hb.write(b)
+                m = if ((m==0&&b==13)||(m==1&&b==10)||(m==2&&b==13)||(m==3&&b==10)) m+1 else if (b==13) 1 else 0
+                if (m == 4) break
+            }
+            val pts = hb.toString("UTF-8").lineSequence().first().split(" ")
+            val cn = (URL("http://127.0.0.1:8792" + pts[1]).openConnection() as HttpURLConnection).apply { requestMethod = pts[0]; connectTimeout = 2500; readTimeout = 3500 }
+            val cd = cn.responseCode
+            var body = (if (cd in 200..299) cn.inputStream else (cn.errorStream ?: cn.inputStream)).readBytes()
+            if (pts[1].startsWith("/tv.json") && cd == 200) {
+                val j = JSONObject(String(body, Charsets.UTF_8)).put("lang", "ar").put("rtl", true)
+                j.optJSONObject("shown")?.let { sh ->
+                    val ks = sh.keys().asSequence().toList()
+                    if (emptyCnt >= 4) ks.forEach { sh.remove(it) }
+                    else ks.forEach { k -> val v = liveAr(sh.optString(k)); if (v.isEmpty()) sh.remove(k) else sh.put(k, v) }
+                }
+                body = j.toString().toByteArray(Charsets.UTF_8)
+            }
+            val xs = cn.getHeaderField("X-State")
+            val hd = "HTTP/1.1 $cd OK\r\nContent-Type: ${cn.contentType ?: "application/json"}\r\nContent-Length: ${body.size}\r\n" + (if (xs != null) "X-State: $xs\r\n" else "") + "Connection: close\r\n\r\n"
+            sk.getOutputStream().apply { write(hd.toByteArray()); write(body); flush() }
+        } catch (_: Exception) {}
     }
 
     override val name: String = "vi-translator-core ${coreVersion()}"
@@ -244,6 +310,6 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
 
     companion object {
         /** the TV page's port, as the desktop app's */
-        const val PORT = 8791
+        const val PORT = 8792
     }
 }
